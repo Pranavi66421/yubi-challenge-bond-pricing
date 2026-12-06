@@ -125,7 +125,18 @@ function renderSingleResult(data) {
 }
 
 document.getElementById("load-sample-btn").addEventListener("click", () => {
-    singleForm.reset();
+    singleForm.elements["isin"].value = "INE001YUBI01";
+    singleForm.elements["faceValue"].value = "1000.00";
+    singleForm.elements["annualCouponRate"].value = "0.0800";
+    singleForm.elements["creditSpreadBps"].value = "100.0";
+    singleForm.elements["couponType"].value = "FIXED";
+    singleForm.elements["frequency"].value = "SEMI_ANNUAL";
+    singleForm.elements["dayCount"].value = "ACT_ACT_ISDA";
+    singleForm.elements["businessDayConvention"].value = "MODIFIED_FOLLOWING";
+    singleForm.elements["issueDate"].value = "2024-01-15";
+    singleForm.elements["maturityDate"].value = "2029-01-15";
+    singleForm.elements["settlementDate"].value = "2026-06-15";
+    singleForm.elements["firstCouponDate"].value = "";
     document.getElementById("curve-input").value = "0.5:0.0620, 1.0:0.0650, 3.0:0.0690, 5.0:0.0720, 10.0:0.0755";
 });
 
@@ -186,7 +197,6 @@ const sampleBatchPayload = {
 };
 
 const batchJsonArea = document.getElementById("batch-json");
-batchJsonArea.value = JSON.stringify(sampleBatchPayload, null, 2);
 
 document.getElementById("batch-sample-btn").addEventListener("click", () => {
     batchJsonArea.value = JSON.stringify(sampleBatchPayload, null, 2);
@@ -230,6 +240,13 @@ document.getElementById("run-batch-btn").addEventListener("click", async () => {
 
 // Demand Elasticity
 const elasticityForm = document.getElementById("elasticity-form");
+document.getElementById("elasticity-sample-btn").addEventListener("click", () => {
+    elasticityForm.elements["isin"].value = "INE001YUBI01";
+    elasticityForm.elements["baseCleanPrice"].value = "995.00";
+    elasticityForm.elements["priceShock"].value = "-5.00";
+    elasticityForm.elements["yieldShockBps"].value = "12.50";
+    document.getElementById("demand-points-input").value = "960:18000, 990:14000, 1010:11000, 1040:7200";
+});
 elasticityForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearError("elasticity-error");

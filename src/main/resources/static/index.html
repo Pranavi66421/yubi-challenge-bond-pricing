@@ -32,25 +32,25 @@
             <form id="single-form" class="panel">
                 <div class="panel-head">
                     <h2>Term Sheet &amp; Market Data</h2>
-                    <button type="button" class="link-btn" id="load-sample-btn">Reset Sample</button>
+                    <button type="button" class="link-btn" id="load-sample-btn">Fill Sample</button>
                 </div>
 
                 <div class="form-grid">
                     <label>
                         ISIN
-                        <input type="text" name="isin" value="INE001YUBI01" required>
+                        <input type="text" name="isin" placeholder="e.g. INE001YUBI01" required>
                     </label>
                     <label>
                         Face Value
-                        <input type="number" step="0.01" name="faceValue" value="1000.00" required>
+                        <input type="number" step="0.01" name="faceValue" placeholder="e.g. 1000.00" required>
                     </label>
                     <label>
                         Annual Coupon (decimal, e.g. 0.08)
-                        <input type="number" step="0.0001" name="annualCouponRate" value="0.0800" required>
+                        <input type="number" step="0.0001" name="annualCouponRate" placeholder="e.g. 0.0800" required>
                     </label>
                     <label>
                         Credit Spread (bps)
-                        <input type="number" step="0.1" name="creditSpreadBps" value="100.0">
+                        <input type="number" step="0.1" name="creditSpreadBps" placeholder="e.g. 100.0">
                     </label>
                     <label>
                         Coupon Type
@@ -94,19 +94,19 @@
                     </label>
                     <label>
                         Issue Date
-                        <input type="date" name="issueDate" value="2024-01-15" required>
+                        <input type="date" name="issueDate" required>
                     </label>
                     <label>
                         Maturity Date
-                        <input type="date" name="maturityDate" value="2029-01-15" required>
+                        <input type="date" name="maturityDate" required>
                     </label>
                     <label>
                         Settlement Date
-                        <input type="date" name="settlementDate" value="2026-06-15" required>
+                        <input type="date" name="settlementDate" required>
                     </label>
                     <label>
                         First Coupon Date (optional)
-                        <input type="date" name="firstCouponDate" value="">
+                        <input type="date" name="firstCouponDate">
                     </label>
                 </div>
 
@@ -114,7 +114,7 @@
                     <div class="panel-head">
                         <h3>Zero Yield Curve (Tenor Years : Rate)</h3>
                     </div>
-                    <textarea id="curve-input" rows="3" spellcheck="false">0.5:0.0620, 1.0:0.0650, 3.0:0.0690, 5.0:0.0720, 10.0:0.0755</textarea>
+                    <textarea id="curve-input" rows="3" spellcheck="false" placeholder="e.g. 0.5:0.0620, 1.0:0.0650, 3.0:0.0690, 5.0:0.0720, 10.0:0.0755" required></textarea>
                 </div>
 
                 <div class="actions">
@@ -173,7 +173,7 @@
                 <button type="button" class="link-btn" id="batch-sample-btn">Load 3-Bond Sample</button>
             </div>
             <p class="helper-text">Runs <code>POST /api/v1/bonds/batch</code> using Java 21 Virtual Threads and reports exact throughput and latency percentiles.</p>
-            <textarea id="batch-json" rows="10" spellcheck="false"></textarea>
+            <textarea id="batch-json" rows="10" spellcheck="false" placeholder='Paste batch JSON payload here, or click "Load 3-Bond Sample" above.'></textarea>
             <div class="actions">
                 <button type="button" class="primary-btn" id="run-batch-btn">Run Batch</button>
             </div>
@@ -208,30 +208,31 @@
             <form id="elasticity-form" class="panel">
                 <div class="panel-head">
                     <h2>Order-Book Demand Curve</h2>
+                    <button type="button" class="link-btn" id="elasticity-sample-btn">Fill Sample</button>
                 </div>
                 <div class="form-grid">
                     <label>
                         ISIN
-                        <input type="text" name="isin" value="INE001YUBI01" required>
+                        <input type="text" name="isin" placeholder="e.g. INE001YUBI01" required>
                     </label>
                     <label>
                         Base Clean Price
-                        <input type="number" step="0.01" name="baseCleanPrice" value="995.00" required>
+                        <input type="number" step="0.01" name="baseCleanPrice" placeholder="e.g. 995.00" required>
                     </label>
                     <label>
                         Price Shock
-                        <input type="number" step="0.01" name="priceShock" value="-5.00" required>
+                        <input type="number" step="0.01" name="priceShock" placeholder="e.g. -5.00" required>
                     </label>
                     <label>
                         Yield Shock (bps)
-                        <input type="number" step="0.01" name="yieldShockBps" value="12.50" required>
+                        <input type="number" step="0.01" name="yieldShockBps" placeholder="e.g. 12.50" required>
                     </label>
                 </div>
                 <div class="curve-block">
                     <div class="panel-head">
                         <h3>Demand Points (Clean Price : Quantity)</h3>
                     </div>
-                    <textarea id="demand-points-input" rows="4" spellcheck="false">960:18000, 990:14000, 1010:11000, 1040:7200</textarea>
+                    <textarea id="demand-points-input" rows="4" spellcheck="false" placeholder="e.g. 960:18000, 990:14000, 1010:11000, 1040:7200" required></textarea>
                 </div>
                 <div class="actions">
                     <button type="submit" class="primary-btn">Evaluate Elasticity</button>
