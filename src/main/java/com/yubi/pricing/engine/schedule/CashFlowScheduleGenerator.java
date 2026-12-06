@@ -162,19 +162,29 @@ public final class CashFlowScheduleGenerator {
         if (dayCount != DayCountConvention.ACT_ACT_ICMA) {
             return dayCount.yearFraction(periodStart, periodEnd, refStart, refEnd, freq);
         }
-        // Long first stub (periodStart < refStart): split into [periodStart, refStart] + [refStart, periodEnd] per ICMA 251.1
+        // Long first stub (periodStart < refStart): walk backward across notional periods per ICMA 251.1
         if (periodStart.isBefore(refStart)) {
-            LocalDate priorRefStart = stepMonthsBackward(refStart, stepMonths, preserveEom);
-            BigDecimal firstPart = dayCount.yearFraction(periodStart, refStart, priorRefStart, refStart, freq);
-            BigDecimal secondPart = dayCount.yearFraction(refStart, periodEnd, refStart, periodEnd, freq);
-            return firstPart.add(secondPart, PrecisionMath.MC);
+            BigDecimal sum = dayCount.yearFraction(refStart, periodEnd, refStart, periodEnd, freq);
+            LocalDate cursorEnd = refStart;
+            while (periodStart.isBefore(cursorEnd)) {
+                LocalDate cursorStart = stepMonthsBackward(cursorEnd, stepMonths, preserveEom);
+                LocalDate segStart = periodStart.isAfter(cursorStart) ? periodStart : cursorStart;
+                sum = sum.add(dayCount.yearFraction(segStart, cursorEnd, cursorStart, cursorEnd, freq), PrecisionMath.MC);
+                cursorEnd = cursorStart;
+            }
+            return sum;
         }
-        // Long final stub (periodEnd > refEnd): split into [periodStart, refEnd] + [refEnd, periodEnd]
+        // Long final stub (periodEnd > refEnd): walk forward across notional periods per ICMA 251.1
         if (periodEnd.isAfter(refEnd)) {
-            LocalDate nextRefEnd = stepMonthsForward(refEnd, stepMonths, preserveEom);
-            BigDecimal firstPart = dayCount.yearFraction(periodStart, refEnd, refStart, refEnd, freq);
-            BigDecimal secondPart = dayCount.yearFraction(refEnd, periodEnd, refEnd, nextRefEnd, freq);
-            return firstPart.add(secondPart, PrecisionMath.MC);
+            BigDecimal sum = dayCount.yearFraction(periodStart, refEnd, refStart, refEnd, freq);
+            LocalDate cursorStart = refEnd;
+            while (periodEnd.isAfter(cursorStart)) {
+                LocalDate cursorEnd = stepMonthsForward(cursorStart, stepMonths, preserveEom);
+                LocalDate segEnd = periodEnd.isBefore(cursorEnd) ? periodEnd : cursorEnd;
+                sum = sum.add(dayCount.yearFraction(cursorStart, segEnd, cursorStart, cursorEnd, freq), PrecisionMath.MC);
+                cursorStart = cursorEnd;
+            }
+            return sum;
         }
         return dayCount.yearFraction(periodStart, periodEnd, refStart, refEnd, freq);
     }
