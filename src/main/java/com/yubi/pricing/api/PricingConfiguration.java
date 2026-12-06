@@ -4,6 +4,7 @@ import com.yubi.pricing.engine.calendar.HolidayCalendar;
 import com.yubi.pricing.engine.pricing.BatchPricingService;
 import com.yubi.pricing.engine.pricing.BondPricingEngine;
 import com.yubi.pricing.engine.pricing.DemandElasticityEngine;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -11,8 +12,11 @@ import org.springframework.context.annotation.Configuration;
 public class PricingConfiguration {
 
     @Bean
-    public BondPricingEngine bondPricingEngine() {
-        return new BondPricingEngine();
+    public BondPricingEngine bondPricingEngine(
+            @Value("${yubi.pricing.solver.max-newton-iterations:60}") int maxNewton,
+            @Value("${yubi.pricing.solver.max-bisection-iterations:140}") int maxBisection
+    ) {
+        return new BondPricingEngine(maxNewton, maxBisection);
     }
 
     @Bean
@@ -21,8 +25,12 @@ public class PricingConfiguration {
     }
 
     @Bean
-    public BatchPricingService batchPricingService(BondPricingEngine engine) {
-        return new BatchPricingService(engine);
+    public BatchPricingService batchPricingService(
+            BondPricingEngine engine,
+            @Value("${yubi.pricing.batch.max-size:10000}") int maxBatchSize,
+            @Value("${yubi.pricing.batch.max-concurrency:32}") int maxConcurrency
+    ) {
+        return new BatchPricingService(engine, maxBatchSize, maxConcurrency);
     }
 
     @Bean

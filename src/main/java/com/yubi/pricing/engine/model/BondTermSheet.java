@@ -11,6 +11,8 @@ import java.util.Objects;
 
 /**
  * Immutable, validated bond term sheet capturing all contractual conventions.
+ * Note on FLOATING bonds: when rateFixings is empty, referenceIndexRate + floatingSpreadBps
+ * represents a static flat-index projection rather than a forward-curve model.
  */
 public record BondTermSheet(
         String isin,
@@ -51,7 +53,7 @@ public record BondTermSheet(
         if (!maturityDate.isAfter(issueDate)) {
             throw new IllegalArgumentException("maturityDate must be strictly after issueDate");
         }
-        if (firstCouponDate != null && (firstCouponDate.isBefore(issueDate) || firstCouponDate.isAfter(maturityDate))) {
+        if (firstCouponDate != null && (!firstCouponDate.isAfter(issueDate) || firstCouponDate.isAfter(maturityDate))) {
             throw new IllegalArgumentException("firstCouponDate must lie within (issueDate, maturityDate]");
         }
         if (couponType == CouponType.ZERO_COUPON && frequency != CouponFrequency.ZERO) {
@@ -60,10 +62,37 @@ public record BondTermSheet(
         if (couponType != CouponType.ZERO_COUPON && frequency == CouponFrequency.ZERO) {
             throw new IllegalArgumentException("Coupon-bearing bond cannot use CouponFrequency.ZERO");
         }
+
         floatingSpreadBps = floatingSpreadBps == null ? BigDecimal.ZERO : floatingSpreadBps;
         referenceIndexRate = referenceIndexRate == null ? BigDecimal.ZERO : referenceIndexRate;
         creditSpreadBps = creditSpreadBps == null ? BigDecimal.ZERO : creditSpreadBps;
         stepUpRules = stepUpRules == null ? Collections.emptyList() : List.copyOf(stepUpRules);
         amortizationRules = amortizationRules == null ? Collections.emptyList() : List.copyOf(amortizationRules);
+
+        for (StepUpRule rule : stepUpRules) {
+            if (rule.effectiveDate().isBefore(issueDate) || !rule.effectiveDate().isBefore(maturityDate)) {
+                throw new IllegalArgumentException(
+                        "StepUpRule effectiveDate (" + rule.effectiveDate() + ") must lie within [issueDate, maturityDate)");
+            }
+        }
+
+        if (couponType == CouponType.ZERO_COUPON && !amortizationRules.isEmpty()) {
+            throw new IllegalArgumentException("ZERO_COUPON bond cannot have amortizationRules");
+        }
+        if (couponType == CouponType.AMORTIZING && amortizationRules.isEmpty()) {
+            throw new IllegalArgumentException("AMORTIZING bond requires at least one AmortizationRule");
+        }
+        BigDecimal cumulativeAmort = BigDecimal.ZERO;
+        for (AmortizationRule rule : amortizationRules) {
+            if (!rule.paymentDate().isAfter(issueDate) || rule.paymentDate().isAfter(maturityDate)) {
+                throw new IllegalArgumentException(
+                        "AmortizationRule paymentDate (" + rule.paymentDate() + ") must lie within (issueDate, maturityDate]");
+            }
+            cumulativeAmort = cumulativeAmort.add(rule.principalFractionRepaid());
+        }
+        if (cumulativeAmort.compareTo(BigDecimal.ONE) > 0) {
+            throw new IllegalArgumentException(
+                    "Cumulative amortization fraction (" + cumulativeAmort + ") exceeds 1.0");
+        }
     }
 }

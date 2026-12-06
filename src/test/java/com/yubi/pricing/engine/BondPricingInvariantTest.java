@@ -9,6 +9,7 @@ import com.yubi.pricing.engine.model.CashFlow;
 import com.yubi.pricing.engine.model.CouponFrequency;
 import com.yubi.pricing.engine.model.CouponType;
 import com.yubi.pricing.engine.model.PricingResult;
+import com.yubi.pricing.engine.model.PricingResult.YtmConvergenceStatus;
 import com.yubi.pricing.engine.model.StepUpRule;
 import com.yubi.pricing.engine.model.YieldCurve;
 import com.yubi.pricing.engine.pricing.BatchPricingService;
@@ -58,13 +59,110 @@ class BondPricingInvariantTest {
     }
 
     @Test
+    void textbookParBondAndZeroCouponExactValues() {
+        // 2-year annual 10% bond priced at flat 10% yield on 30/360 = exact par 1000.00
+        BondTermSheet parBond = new BondTermSheet(
+                "INE001PAR001",
+                new BigDecimal("1000.00"),
+                new BigDecimal("0.10"),
+                CouponType.FIXED,
+                CouponFrequency.ANNUAL,
+                DayCountConvention.THIRTY_360_US,
+                BusinessDayConvention.UNADJUSTED,
+                LocalDate.of(2025, 1, 1),
+                LocalDate.of(2027, 1, 1),
+                null,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                List.of(),
+                List.of()
+        );
+        PricingResult parRes = engine.priceAtYield(parBond, new BigDecimal("0.10"), LocalDate.of(2025, 1, 1), calendar);
+        assertThat(parRes.cleanPrice().doubleValue()).isCloseTo(1000.0, org.assertj.core.data.Offset.offset(1e-6));
+        assertThat(parRes.accruedInterest()).isEqualByComparingTo(BigDecimal.ZERO);
+
+        // 2-year zero-coupon bond (730 days ACT/365F) at 10% yield -> 1000 / 1.1^2 = 826.44628099
+        BondTermSheet zeroBond = new BondTermSheet(
+                "INE001ZERO01",
+                new BigDecimal("1000.00"),
+                BigDecimal.ZERO,
+                CouponType.ZERO_COUPON,
+                CouponFrequency.ZERO,
+                DayCountConvention.ACT_365F,
+                BusinessDayConvention.UNADJUSTED,
+                LocalDate.of(2025, 1, 1),
+                LocalDate.of(2027, 1, 1),
+                null,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                List.of(),
+                List.of()
+        );
+        PricingResult zeroRes = engine.priceAtYield(zeroBond, new BigDecimal("0.10"), LocalDate.of(2025, 1, 1), calendar);
+        assertThat(zeroRes.dirtyPrice().doubleValue()).isCloseTo(826.44628099, org.assertj.core.data.Offset.offset(1e-6));
+    }
+
+    @Test
+    void curveValuationDatePolicyForwardDiscountsAndRejectsBeforeCurveDate() {
+        BondTermSheet bond = fixedBond("INE001VALDT1");
+        LocalDate curveValDate = LocalDate.of(2026, 1, 15);
+        YieldCurve curve = sampleCurve(curveValDate);
+
+        // Settlement before curve valuationDate is rejected
+        LocalDate beforeCurve = LocalDate.of(2026, 1, 10);
+        assertThatThrownBy(() -> engine.price(bond, curve, beforeCurve, calendar))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // Settlement after curve valuationDate uses DF(val -> pay) / DF(val -> settle)
+        LocalDate laterSettlement = LocalDate.of(2026, 6, 15);
+        PricingResult res = engine.price(bond, curve, laterSettlement, calendar);
+        assertThat(res.dirtyPrice()).isPositive();
+        assertThat(res.ytmStatus()).isEqualTo(YtmConvergenceStatus.CONVERGED_NEWTON);
+    }
+
+    @Test
+    void ytmSolverHandlesNegativeYieldZeroCouponAndFailureModes() {
+        BondTermSheet zeroBond = new BondTermSheet(
+                "INE001ZSOLV1",
+                new BigDecimal("1000.00"),
+                BigDecimal.ZERO,
+                CouponType.ZERO_COUPON,
+                CouponFrequency.ZERO,
+                DayCountConvention.ACT_365F,
+                BusinessDayConvention.UNADJUSTED,
+                LocalDate.of(2025, 1, 1),
+                LocalDate.of(2028, 1, 1),
+                null,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                List.of(),
+                List.of()
+        );
+        YieldCurve negativeCurve = new YieldCurve(LocalDate.of(2025, 1, 1), List.of(
+                new YieldCurve.TenorRate(new BigDecimal("1.0"), new BigDecimal("-0.015")),
+                new YieldCurve.TenorRate(new BigDecimal("5.0"), new BigDecimal("-0.010"))
+        ));
+        PricingResult res = engine.price(zeroBond, negativeCurve, LocalDate.of(2025, 1, 1), calendar);
+        assertThat(res.yieldToMaturity().doubleValue()).isLessThan(0.0);
+        assertThat(res.dirtyPrice().doubleValue()).isGreaterThan(1000.0);
+
+        // 1-iteration solver fails to converge on non-trivial bond -> explicit IllegalStateException
+        BondPricingEngine strictOneIter = new BondPricingEngine(1, 1);
+        assertThatThrownBy(() -> strictOneIter.price(fixedBond("INE001FAIL1"), sampleCurve(LocalDate.of(2026, 1, 15)), LocalDate.of(2026, 1, 15), calendar))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void invariantCleanPlusAccruedEqualsDirtyAcrossDates() {
         BondTermSheet bond = fixedBond("INE001INV001");
         LocalDate[] settlements = {
-                LocalDate.of(2024, 1, 15), // issue date -> accrued = 0
-                LocalDate.of(2025, 4, 10), // mid-period
-                LocalDate.of(2026, 7, 15), // coupon date
-                LocalDate.of(2029, 1, 15)  // maturity date -> dirty = 0 remaining
+                LocalDate.of(2024, 1, 15),
+                LocalDate.of(2025, 4, 10),
+                LocalDate.of(2026, 7, 15),
+                LocalDate.of(2029, 1, 15)
         };
 
         for (LocalDate s : settlements) {
@@ -116,14 +214,76 @@ class BondPricingInvariantTest {
         LocalDate settlement = LocalDate.of(2026, 5, 20);
         PricingResult res = engine.price(bond, sampleCurve(settlement), settlement, calendar);
 
-        // Analytical DV01 = ModifiedDuration * DirtyPrice * 0.0001
         double analyticalDv01 = res.modifiedDuration().doubleValue() * res.dirtyPrice().doubleValue() * 0.0001;
         assertThat(res.dv01().doubleValue())
                 .isCloseTo(analyticalDv01, org.assertj.core.data.Offset.offset(0.01));
     }
 
     @Test
-    void invariantAmortizingBondConservesTotalPrincipal() {
+    void scheduleHandlesFirstCouponEqualMaturityAndEndOfMonthLeapYear() {
+        // First coupon == maturity -> 1 single period
+        BondTermSheet singlePeriod = new BondTermSheet(
+                "INE001ONEP01",
+                new BigDecimal("1000.00"),
+                new BigDecimal("0.06"),
+                CouponType.FIXED,
+                CouponFrequency.SEMI_ANNUAL,
+                DayCountConvention.ACT_365F,
+                BusinessDayConvention.UNADJUSTED,
+                LocalDate.of(2026, 1, 15),
+                LocalDate.of(2026, 7, 15),
+                LocalDate.of(2026, 7, 15),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(), List.of()
+        );
+        assertThat(CashFlowScheduleGenerator.generate(singlePeriod, calendar)).hasSize(1);
+
+        // EOM leap year (2024-02-29) semi-annual -> 2024-08-31, 2025-02-28, 2025-08-31, 2026-02-28
+        BondTermSheet eomBond = new BondTermSheet(
+                "INE001EOM001",
+                new BigDecimal("1000.00"),
+                new BigDecimal("0.06"),
+                CouponType.FIXED,
+                CouponFrequency.SEMI_ANNUAL,
+                DayCountConvention.ACT_ACT_ICMA,
+                BusinessDayConvention.UNADJUSTED,
+                LocalDate.of(2024, 2, 29),
+                LocalDate.of(2026, 2, 28),
+                null,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(), List.of()
+        );
+        List<CashFlow> eomSchedule = CashFlowScheduleGenerator.generate(eomBond, calendar);
+        assertThat(eomSchedule).extracting(CashFlow::paymentDate).containsExactly(
+                LocalDate.of(2024, 8, 31),
+                LocalDate.of(2025, 2, 28),
+                LocalDate.of(2025, 8, 31),
+                LocalDate.of(2026, 2, 28)
+        );
+    }
+
+    @Test
+    void amortizationValidationAndConservation() {
+        // Reject out-of-life amortization rule
+        assertThatThrownBy(() -> new BondTermSheet(
+                "INE001AMERR1", new BigDecimal("1000"), new BigDecimal("0.07"),
+                CouponType.AMORTIZING, CouponFrequency.ANNUAL, DayCountConvention.ACT_365F,
+                BusinessDayConvention.FOLLOWING, LocalDate.of(2025, 1, 1), LocalDate.of(2028, 1, 1),
+                null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(),
+                List.of(new AmortizationRule(LocalDate.of(2029, 1, 1), new BigDecimal("0.50")))
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        // Reject cumulative amortization > 1.0
+        assertThatThrownBy(() -> new BondTermSheet(
+                "INE001AMERR2", new BigDecimal("1000"), new BigDecimal("0.07"),
+                CouponType.AMORTIZING, CouponFrequency.ANNUAL, DayCountConvention.ACT_365F,
+                BusinessDayConvention.FOLLOWING, LocalDate.of(2025, 1, 1), LocalDate.of(2028, 1, 1),
+                null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(),
+                List.of(
+                        new AmortizationRule(LocalDate.of(2026, 1, 1), new BigDecimal("0.60")),
+                        new AmortizationRule(LocalDate.of(2027, 1, 1), new BigDecimal("0.50"))
+                )
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        // Valid multi-amortization reconciles exact principal
         BondTermSheet amortBond = new BondTermSheet(
                 "INE001AMORT1",
                 new BigDecimal("1000.00"),
@@ -135,21 +295,14 @@ class BondPricingInvariantTest {
                 LocalDate.of(2025, 1, 1),
                 LocalDate.of(2029, 1, 1),
                 null,
-                BigDecimal.ZERO,
-                BigDecimal.ZERO,
-                BigDecimal.ZERO,
-                List.of(),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(),
                 List.of(
                         new AmortizationRule(LocalDate.of(2026, 1, 1), new BigDecimal("0.25")),
                         new AmortizationRule(LocalDate.of(2027, 1, 1), new BigDecimal("0.25"))
                 )
         );
-
         List<CashFlow> schedule = CashFlowScheduleGenerator.generate(amortBond, calendar);
-        BigDecimal totalPrincipal = schedule.stream()
-                .map(CashFlow::principalAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
+        BigDecimal totalPrincipal = schedule.stream().map(CashFlow::principalAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         assertThat(totalPrincipal).isEqualByComparingTo(new BigDecimal("1000.00"));
         assertThat(schedule.getLast().remainingNotional()).isEqualByComparingTo(BigDecimal.ZERO);
     }
@@ -162,11 +315,11 @@ class BondPricingInvariantTest {
                 new BigDecimal("0.0600"),
                 CouponType.STEP_UP,
                 CouponFrequency.SEMI_ANNUAL,
-                DayCountConvention.ACT_365F,
+                DayCountConvention.ACT_ACT_ICMA,
                 BusinessDayConvention.UNADJUSTED,
                 LocalDate.of(2025, 1, 15),
-                LocalDate.of(2027, 1, 15),
-                LocalDate.of(2025, 4, 15), // short 3-month first stub
+                LocalDate.of(2027, 4, 15),
+                LocalDate.of(2025, 4, 15),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
@@ -176,19 +329,18 @@ class BondPricingInvariantTest {
 
         List<CashFlow> schedule = CashFlowScheduleGenerator.generate(stepUp, calendar);
         assertThat(schedule).hasSize(5);
-        // First stub coupon (~0.25 yr at 6%) is smaller than last coupon (~0.5 yr at 9%)
         assertThat(schedule.getFirst().couponAmount()).isLessThan(schedule.getLast().couponAmount());
     }
 
     @Test
-    void invariantConcurrentBatchMatchesSequentialBitForBit() {
+    void invariantConcurrentBatchMatchesSequentialAndEnforcesMaxSize() {
         LocalDate settlement = LocalDate.of(2026, 6, 1);
         YieldCurve curve = sampleCurve(settlement);
         List<BondTermSheet> batch = java.util.stream.IntStream.range(0, 150)
                 .mapToObj(i -> fixedBond("INE001BATCH" + i))
                 .toList();
 
-        BatchPricingService batchService = new BatchPricingService(engine);
+        BatchPricingService batchService = new BatchPricingService(engine, 200, 16);
         var outcome = batchService.priceBatch(batch, curve, settlement, calendar);
 
         assertThat(outcome.results()).hasSize(150);
@@ -198,6 +350,10 @@ class BondPricingInvariantTest {
             assertThat(outcome.results().get(i).cleanPrice()).isEqualByComparingTo(seq.cleanPrice());
             assertThat(outcome.results().get(i).yieldToMaturity()).isEqualByComparingTo(seq.yieldToMaturity());
         }
+
+        BatchPricingService tightLimit = new BatchPricingService(engine, 10, 4);
+        assertThatThrownBy(() -> tightLimit.priceBatch(batch, curve, settlement, calendar))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

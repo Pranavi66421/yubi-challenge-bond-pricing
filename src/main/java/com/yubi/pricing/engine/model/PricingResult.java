@@ -14,6 +14,7 @@ public record PricingResult(
         BigDecimal cleanPrice,
         BigDecimal accruedInterest,
         BigDecimal yieldToMaturity,
+        YtmConvergenceStatus ytmStatus,
         BigDecimal macaulayDuration,
         BigDecimal modifiedDuration,
         BigDecimal dv01,
@@ -21,4 +22,9 @@ public record PricingResult(
         BigDecimal totalCashFlowsRemaining,
         List<CashFlow> schedule
 ) {
+    public enum YtmConvergenceStatus {
+        CONVERGED_NEWTON,
+        CONVERGED_BISECTION,
+        NOT_APPLICABLE_NO_CASHFLOWS
+    }
 }

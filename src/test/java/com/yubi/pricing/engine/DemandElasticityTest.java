@@ -3,6 +3,7 @@ package com.yubi.pricing.engine;
 import com.yubi.pricing.engine.model.DemandPoint;
 import com.yubi.pricing.engine.model.ElasticityResult;
 import com.yubi.pricing.engine.pricing.DemandElasticityEngine;
+import com.yubi.pricing.engine.pricing.DemandElasticityEngine.ExtrapolationPolicy;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -17,7 +18,6 @@ class DemandElasticityTest {
 
     @Test
     void elasticDemandRegimeDetectedCorrectly() {
-        // Steep quantity drop as price rises -> |E| > 1
         List<DemandPoint> curve = List.of(
                 new DemandPoint(new BigDecimal("95.00"), new BigDecimal("2000")),
                 new DemandPoint(new BigDecimal("100.00"), new BigDecimal("1000")),
@@ -34,12 +34,12 @@ class DemandElasticityTest {
 
         assertThat(res.elasticityRegime()).isEqualTo("ELASTIC");
         assertThat(res.arcPriceElasticity().doubleValue()).isLessThan(-1.0);
-        assertThat(res.revenueDelta()).isPositive(); // cutting price increases total revenue in elastic regime
+        assertThat(res.revenueDelta()).isPositive();
+        assertThat(res.extrapolated()).isFalse();
     }
 
     @Test
     void inelasticDemandRegimeDetectedCorrectly() {
-        // Mild quantity change as price rises -> |E| < 1
         List<DemandPoint> curve = List.of(
                 new DemandPoint(new BigDecimal("95.00"), new BigDecimal("1020")),
                 new DemandPoint(new BigDecimal("100.00"), new BigDecimal("1000")),
@@ -56,7 +56,34 @@ class DemandElasticityTest {
 
         assertThat(res.elasticityRegime()).isEqualTo("INELASTIC");
         assertThat(res.arcPriceElasticity().abs().doubleValue()).isLessThan(1.0);
-        assertThat(res.revenueDelta()).isPositive(); // raising price increases total revenue in inelastic regime
+        assertThat(res.revenueDelta()).isPositive();
+    }
+
+    @Test
+    void duplicatePricesAndOutOfRangeExtrapolationHandledExplicitly() {
+        List<DemandPoint> dupCurve = List.of(
+                new DemandPoint(new BigDecimal("100.00"), new BigDecimal("1000")),
+                new DemandPoint(new BigDecimal("100.00"), new BigDecimal("900"))
+        );
+        assertThatThrownBy(() -> engine.evaluate(
+                "INE001DUP", dupCurve, new BigDecimal("100.00"), new BigDecimal("1.00"), BigDecimal.ONE))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        List<DemandPoint> rangeCurve = List.of(
+                new DemandPoint(new BigDecimal("95.00"), new BigDecimal("1200")),
+                new DemandPoint(new BigDecimal("105.00"), new BigDecimal("800"))
+        );
+        // Default policy rejects out-of-range shocked price (106.00 > 105.00)
+        assertThatThrownBy(() -> engine.evaluate(
+                "INE001OOR", rangeCurve, new BigDecimal("100.00"), new BigDecimal("6.00"), BigDecimal.ONE))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // Explicit CLAMP_BOUNDARY communicates extrapolated=true
+        ElasticityResult clamped = engine.evaluate(
+                "INE001OOR", rangeCurve, new BigDecimal("100.00"), new BigDecimal("6.00"),
+                BigDecimal.ONE, ExtrapolationPolicy.CLAMP_BOUNDARY);
+        assertThat(clamped.extrapolated()).isTrue();
+        assertThat(clamped.extrapolationPolicy()).isEqualTo("CLAMP_BOUNDARY");
     }
 
     @Test

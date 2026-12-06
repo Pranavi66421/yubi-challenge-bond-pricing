@@ -30,7 +30,6 @@ class DayCountAndCalendarTest {
     void actActIsdaSplitsAcrossLeapAndNonLeapYears() {
         LocalDate start = LocalDate.of(2023, 7, 1);
         LocalDate end = LocalDate.of(2024, 7, 1);
-        // 2023: 184 days / 365; 2024 (leap): 182 days / 366
         double expected = (184.0 / 365.0) + (182.0 / 366.0);
 
         BigDecimal actual = DayCountConvention.ACT_ACT_ISDA.yearFraction(start, end);
@@ -38,18 +37,48 @@ class DayCountAndCalendarTest {
     }
 
     @Test
-    void thirty360UsHandlesEndOfMonth31() {
+    void actActIcmaRegularAndShortStubPeriods() {
+        // Regular semi-annual period [2025-01-15, 2025-07-15] -> 1 / 2 = 0.5000
+        LocalDate regStart = LocalDate.of(2025, 1, 15);
+        LocalDate regEnd = LocalDate.of(2025, 7, 15);
+        BigDecimal regular = DayCountConvention.ACT_ACT_ICMA.yearFraction(regStart, regEnd, regStart, regEnd, 2);
+        assertThat(regular.doubleValue()).isCloseTo(0.5, org.assertj.core.data.Offset.offset(1e-12));
+
+        // Short stub [2025-01-15, 2025-04-15] (90 days) with notional ref [2024-10-15, 2025-04-15] (182 days), freq=2
+        LocalDate stubEnd = LocalDate.of(2025, 4, 15);
+        LocalDate notionalStart = LocalDate.of(2024, 10, 15);
+        BigDecimal stub = DayCountConvention.ACT_ACT_ICMA.yearFraction(regStart, stubEnd, notionalStart, stubEnd, 2);
+        assertThat(stub.doubleValue()).isCloseTo(90.0 / (2.0 * 182.0), org.assertj.core.data.Offset.offset(1e-12));
+    }
+
+    @Test
+    void actActIcmaRejectsMissingOrInvalidReferencePeriod() {
+        LocalDate d1 = LocalDate.of(2025, 1, 15);
+        LocalDate d2 = LocalDate.of(2025, 7, 15);
+
+        assertThatThrownBy(() -> DayCountConvention.ACT_ACT_ICMA.yearFraction(d1, d2))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DayCountConvention.ACT_ACT_ICMA.yearFraction(d1, d2, null, d2, 2))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DayCountConvention.ACT_ACT_ICMA.yearFraction(d1, d2, d2, d1, 2))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DayCountConvention.ACT_ACT_ICMA.yearFraction(d1, d2, d1, d2, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void thirty360UsAndEurobondBasis() {
         LocalDate start = LocalDate.of(2025, 1, 31);
         LocalDate end = LocalDate.of(2025, 3, 31);
 
-        // d1=31->30, d2=31->30 => 60/360 = 1/6
-        BigDecimal actual = DayCountConvention.THIRTY_360_US.yearFraction(start, end);
-        assertThat(actual.doubleValue()).isCloseTo(60.0 / 360.0, org.assertj.core.data.Offset.offset(1e-12));
+        BigDecimal us = DayCountConvention.THIRTY_360_US.yearFraction(start, end);
+        BigDecimal eu = DayCountConvention.THIRTY_E_360.yearFraction(start, end);
+        assertThat(us.doubleValue()).isCloseTo(60.0 / 360.0, org.assertj.core.data.Offset.offset(1e-12));
+        assertThat(eu.doubleValue()).isCloseTo(60.0 / 360.0, org.assertj.core.data.Offset.offset(1e-12));
     }
 
     @Test
     void modifiedFollowingRollsBackAtMonthEnd() {
-        // 2026-01-31 is Saturday; Following would be Feb 2 (next month), so Modified Following -> Friday Jan 30
         LocalDate satJan31 = LocalDate.of(2026, 1, 31);
         HolidayCalendar cal = HolidayCalendar.weekendsOnly();
 
@@ -61,7 +90,7 @@ class DayCountAndCalendarTest {
 
     @Test
     void customHolidaySkippedByCalendar() {
-        LocalDate republicDay = LocalDate.of(2026, 1, 26); // Monday
+        LocalDate republicDay = LocalDate.of(2026, 1, 26);
         HolidayCalendar cal = HolidayCalendar.of("IN", Set.of(republicDay));
 
         assertThat(cal.isBusinessDay(republicDay)).isFalse();

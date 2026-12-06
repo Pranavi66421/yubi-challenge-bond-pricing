@@ -70,12 +70,16 @@ public class BondPricingController {
 
     @PostMapping("/elasticity")
     public ResponseEntity<ElasticityResult> evaluateElasticity(@Valid @RequestBody ElasticityRequest request) {
+        var policy = request.extrapolationPolicy() != null
+                ? request.extrapolationPolicy()
+                : DemandElasticityEngine.ExtrapolationPolicy.REJECT_OUT_OF_RANGE;
         ElasticityResult result = elasticityEngine.evaluate(
                 request.isin(),
                 request.demandCurve(),
                 request.baseCleanPrice(),
                 request.priceShock(),
-                request.yieldShockBps()
+                request.yieldShockBps(),
+                policy
         );
         return ResponseEntity.ok(result);
     }

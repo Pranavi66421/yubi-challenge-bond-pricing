@@ -1,6 +1,7 @@
 package com.yubi.pricing.engine.schedule;
 
 import com.yubi.pricing.engine.calendar.HolidayCalendar;
+import com.yubi.pricing.engine.daycount.DayCountConvention;
 import com.yubi.pricing.engine.math.PrecisionMath;
 import com.yubi.pricing.engine.model.AmortizationRule;
 import com.yubi.pricing.engine.model.BondTermSheet;
@@ -18,7 +19,7 @@ import java.util.Objects;
 
 /**
  * Generates deterministic contractual cash-flow schedules supporting fixed, zero-coupon,
- * floating, step-up, amortizing bonds, and irregular stub periods.
+ * floating, step-up, amortizing bonds, end-of-month preservation, and irregular stub periods.
  */
 public final class CashFlowScheduleGenerator {
 
@@ -31,21 +32,29 @@ public final class CashFlowScheduleGenerator {
 
         if (bond.couponType() == CouponType.ZERO_COUPON || bond.frequency() == CouponFrequency.ZERO) {
             LocalDate payDate = calendar.adjust(bond.maturityDate(), bond.businessDayConvention());
-            BigDecimal yf = bond.dayCount().yearFraction(bond.issueDate(), bond.maturityDate());
+            BigDecimal yf = bond.dayCount() == DayCountConvention.ACT_ACT_ICMA
+                    ? bond.dayCount().yearFraction(bond.issueDate(), bond.maturityDate(), bond.issueDate(), bond.maturityDate(), 1)
+                    : bond.dayCount().yearFraction(bond.issueDate(), bond.maturityDate());
             CashFlow redemption = new CashFlow(
                     payDate,
                     bond.issueDate(),
                     bond.maturityDate(),
+                    bond.issueDate(),
+                    bond.maturityDate(),
                     PrecisionMath.ZERO,
-                    bond.faceValue(),
-                    bond.faceValue(),
-                    yf,
+                    PrecisionMath.roundPrice(bond.faceValue()),
+                    PrecisionMath.roundPrice(bond.faceValue()),
+                    PrecisionMath.roundRate(yf),
                     PrecisionMath.ZERO
             );
             return List.of(redemption);
         }
 
         List<LocalDate> unadjustedDates = buildUnadjustedPeriodBoundaries(bond);
+        int stepMonths = bond.frequency().getMonthsBetweenPayments();
+        LocalDate anchor = bond.firstCouponDate() != null ? bond.firstCouponDate() : bond.issueDate();
+        boolean preserveEom = isEndOfMonth(anchor);
+
         List<StepUpRule> sortedStepUps = bond.stepUpRules().stream()
                 .sorted(Comparator.comparing(StepUpRule::effectiveDate))
                 .toList();
@@ -55,46 +64,119 @@ public final class CashFlowScheduleGenerator {
 
         List<CashFlow> schedule = new ArrayList<>(unadjustedDates.size() - 1);
         BigDecimal remainingPrincipal = bond.faceValue();
+        BigDecimal cumulativeRoundedPrincipal = PrecisionMath.ZERO;
         int freq = bond.frequency().getPaymentsPerYear();
+        int appliedAmortRules = 0;
 
         for (int i = 0; i < unadjustedDates.size() - 1; i++) {
             LocalDate periodStart = unadjustedDates.get(i);
             LocalDate periodEnd = unadjustedDates.get(i + 1);
+            if (!periodEnd.isAfter(periodStart)) {
+                throw new IllegalStateException("Invalid zero-length or reversed coupon period: " + periodStart + " to " + periodEnd);
+            }
             LocalDate payDate = calendar.adjust(periodEnd, bond.businessDayConvention());
 
+            // Determine notional regular reference period for ACT/ACT ICMA stub support
+            LocalDate refStart = periodStart;
+            LocalDate refEnd = periodEnd;
+            boolean isFirst = (i == 0);
+            boolean isFinal = (i == unadjustedDates.size() - 2);
+            if (isFirst && bond.firstCouponDate() != null) {
+                refStart = stepMonthsBackward(periodEnd, stepMonths, preserveEom);
+            } else if (isFinal) {
+                LocalDate expectedRegularEnd = stepMonthsForward(periodStart, stepMonths, preserveEom);
+                if (!expectedRegularEnd.equals(periodEnd)) {
+                    refEnd = expectedRegularEnd;
+                }
+            }
+
             BigDecimal couponRate = resolveCouponRate(bond, sortedStepUps, periodStart);
-            BigDecimal yearFraction = bond.dayCount().yearFraction(periodStart, periodEnd, periodStart, periodEnd, freq);
+            BigDecimal yearFraction = computePeriodYearFraction(
+                    bond.dayCount(), periodStart, periodEnd, refStart, refEnd, freq, stepMonths, preserveEom);
+
             BigDecimal couponAmount = remainingPrincipal
                     .multiply(couponRate, PrecisionMath.MC)
                     .multiply(yearFraction, PrecisionMath.MC);
 
-            boolean isFinal = (i == unadjustedDates.size() - 2);
             BigDecimal principalRepaid;
             if (isFinal) {
-                principalRepaid = remainingPrincipal;
+                // Reconcile exact total principal repaid == faceValue
+                principalRepaid = bond.faceValue().subtract(cumulativeRoundedPrincipal, PrecisionMath.MC);
+                // Count any amortization rules falling on maturityDate itself
+                for (AmortizationRule rule : sortedAmortizations) {
+                    if (rule.paymentDate().isAfter(periodStart) && !rule.paymentDate().isAfter(periodEnd)) {
+                        appliedAmortRules++;
+                    }
+                }
             } else {
-                principalRepaid = resolveAmortization(bond.faceValue(), remainingPrincipal, sortedAmortizations, periodStart, periodEnd);
+                BigDecimal rawAmort = PrecisionMath.ZERO;
+                for (AmortizationRule rule : sortedAmortizations) {
+                    if (rule.paymentDate().isAfter(periodStart) && !rule.paymentDate().isAfter(periodEnd)) {
+                        rawAmort = rawAmort.add(bond.faceValue().multiply(rule.principalFractionRepaid(), PrecisionMath.MC), PrecisionMath.MC);
+                        appliedAmortRules++;
+                    }
+                }
+                principalRepaid = PrecisionMath.roundPrice(rawAmort.min(remainingPrincipal));
             }
 
-            remainingPrincipal = remainingPrincipal.subtract(principalRepaid, PrecisionMath.MC);
+            BigDecimal roundedPrincipal = PrecisionMath.roundPrice(principalRepaid);
+            cumulativeRoundedPrincipal = cumulativeRoundedPrincipal.add(roundedPrincipal, PrecisionMath.MC);
+            remainingPrincipal = remainingPrincipal.subtract(roundedPrincipal, PrecisionMath.MC);
             if (remainingPrincipal.compareTo(PrecisionMath.ZERO) < 0) {
-                remainingPrincipal = PrecisionMath.ZERO;
+                throw new IllegalStateException("Outstanding principal became negative at " + periodEnd);
             }
 
-            BigDecimal total = couponAmount.add(principalRepaid, PrecisionMath.MC);
+            BigDecimal roundedCoupon = PrecisionMath.roundPrice(couponAmount);
+            BigDecimal total = roundedCoupon.add(roundedPrincipal, PrecisionMath.MC);
             schedule.add(new CashFlow(
                     payDate,
                     periodStart,
                     periodEnd,
-                    PrecisionMath.roundPrice(couponAmount),
-                    PrecisionMath.roundPrice(principalRepaid),
+                    refStart,
+                    refEnd,
+                    roundedCoupon,
+                    roundedPrincipal,
                     PrecisionMath.roundPrice(total),
                     PrecisionMath.roundRate(yearFraction),
                     PrecisionMath.roundPrice(remainingPrincipal)
             ));
         }
 
+        if (appliedAmortRules != sortedAmortizations.size()) {
+            throw new IllegalStateException("Not all AmortizationRules were applied to schedule");
+        }
+
         return List.copyOf(schedule);
+    }
+
+    private static BigDecimal computePeriodYearFraction(
+            DayCountConvention dayCount,
+            LocalDate periodStart,
+            LocalDate periodEnd,
+            LocalDate refStart,
+            LocalDate refEnd,
+            int freq,
+            int stepMonths,
+            boolean preserveEom
+    ) {
+        if (dayCount != DayCountConvention.ACT_ACT_ICMA) {
+            return dayCount.yearFraction(periodStart, periodEnd, refStart, refEnd, freq);
+        }
+        // Long first stub (periodStart < refStart): split into [periodStart, refStart] + [refStart, periodEnd] per ICMA 251.1
+        if (periodStart.isBefore(refStart)) {
+            LocalDate priorRefStart = stepMonthsBackward(refStart, stepMonths, preserveEom);
+            BigDecimal firstPart = dayCount.yearFraction(periodStart, refStart, priorRefStart, refStart, freq);
+            BigDecimal secondPart = dayCount.yearFraction(refStart, periodEnd, refStart, periodEnd, freq);
+            return firstPart.add(secondPart, PrecisionMath.MC);
+        }
+        // Long final stub (periodEnd > refEnd): split into [periodStart, refEnd] + [refEnd, periodEnd]
+        if (periodEnd.isAfter(refEnd)) {
+            LocalDate nextRefEnd = stepMonthsForward(refEnd, stepMonths, preserveEom);
+            BigDecimal firstPart = dayCount.yearFraction(periodStart, refEnd, refStart, refEnd, freq);
+            BigDecimal secondPart = dayCount.yearFraction(refEnd, periodEnd, refEnd, nextRefEnd, freq);
+            return firstPart.add(secondPart, PrecisionMath.MC);
+        }
+        return dayCount.yearFraction(periodStart, periodEnd, refStart, refEnd, freq);
     }
 
     private static List<LocalDate> buildUnadjustedPeriodBoundaries(BondTermSheet bond) {
@@ -104,26 +186,54 @@ public final class CashFlowScheduleGenerator {
         LocalDate maturity = bond.maturityDate();
 
         dates.add(start);
-        LocalDate cursor;
-        if (bond.firstCouponDate() != null) {
-            cursor = bond.firstCouponDate();
-            if (cursor.isAfter(start) && cursor.isBefore(maturity)) {
-                dates.add(cursor);
-            }
-        } else {
-            cursor = start;
+        if (bond.firstCouponDate() != null && bond.firstCouponDate().equals(maturity)) {
+            dates.add(maturity);
+            return dates;
         }
 
+        LocalDate anchor = bond.firstCouponDate() != null ? bond.firstCouponDate() : start;
+        boolean preserveEom = isEndOfMonth(anchor);
+        LocalDate cursor = start;
+
+        if (bond.firstCouponDate() != null) {
+            cursor = bond.firstCouponDate();
+            dates.add(cursor);
+        }
+
+        int stepIndex = 1;
+        LocalDate baseCursor = cursor;
         while (true) {
-            LocalDate next = cursor.plusMonths(stepMonths);
+            LocalDate next = stepMonthsForward(baseCursor, stepMonths * stepIndex, preserveEom);
             if (!next.isBefore(maturity)) {
-                dates.add(maturity);
+                if (!dates.getLast().equals(maturity)) {
+                    dates.add(maturity);
+                }
                 break;
             }
             dates.add(next);
-            cursor = next;
+            stepIndex++;
         }
         return dates;
+    }
+
+    private static boolean isEndOfMonth(LocalDate date) {
+        return date.getDayOfMonth() == date.lengthOfMonth();
+    }
+
+    private static LocalDate stepMonthsForward(LocalDate base, int months, boolean preserveEom) {
+        LocalDate shifted = base.plusMonths(months);
+        if (preserveEom) {
+            return shifted.withDayOfMonth(shifted.lengthOfMonth());
+        }
+        return shifted;
+    }
+
+    private static LocalDate stepMonthsBackward(LocalDate base, int months, boolean preserveEom) {
+        LocalDate shifted = base.minusMonths(months);
+        if (preserveEom) {
+            return shifted.withDayOfMonth(shifted.lengthOfMonth());
+        }
+        return shifted;
     }
 
     private static BigDecimal resolveCouponRate(
@@ -147,21 +257,5 @@ public final class CashFlowScheduleGenerator {
             }
         }
         return effectiveRate;
-    }
-
-    private static BigDecimal resolveAmortization(
-            BigDecimal originalFace,
-            BigDecimal remainingPrincipal,
-            List<AmortizationRule> rules,
-            LocalDate periodStart,
-            LocalDate periodEnd
-    ) {
-        BigDecimal repaid = PrecisionMath.ZERO;
-        for (AmortizationRule rule : rules) {
-            if (rule.paymentDate().isAfter(periodStart) && !rule.paymentDate().isAfter(periodEnd)) {
-                repaid = repaid.add(originalFace.multiply(rule.principalFractionRepaid(), PrecisionMath.MC), PrecisionMath.MC);
-            }
-        }
-        return repaid.min(remainingPrincipal);
     }
 }

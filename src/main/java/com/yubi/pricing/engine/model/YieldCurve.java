@@ -1,5 +1,6 @@
 package com.yubi.pricing.engine.model;
 
+import com.yubi.pricing.engine.daycount.DayCountConvention;
 import com.yubi.pricing.engine.math.PrecisionMath;
 
 import java.math.BigDecimal;
@@ -9,10 +10,14 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Immutable zero-coupon yield curve with deterministic piecewise-linear interpolation
- * and flat extrapolation beyond boundary tenors.
+ * Immutable zero-coupon yield curve anchored to an explicit valuationDate.
+ * Uses annual compounding convention DF(t) = (1 + r(t) + spread)^(-t),
+ * piecewise-linear zero-rate interpolation, and flat extrapolation beyond boundary tenors.
+ * Curve tenors are measured in ACT_365F years from valuationDate.
  */
 public final class YieldCurve {
+
+    public static final DayCountConvention CURVE_DAY_COUNT = DayCountConvention.ACT_365F;
 
     public record TenorRate(BigDecimal tenorYears, BigDecimal zeroRate) {
         public TenorRate {
@@ -20,6 +25,9 @@ public final class YieldCurve {
             Objects.requireNonNull(zeroRate, "zeroRate must not be null");
             if (tenorYears.compareTo(BigDecimal.ZERO) < 0) {
                 throw new IllegalArgumentException("tenorYears must be non-negative");
+            }
+            if (zeroRate.compareTo(new BigDecimal("-1.0")) <= 0) {
+                throw new IllegalArgumentException("zeroRate must be > -100% (-1.0): " + zeroRate);
             }
         }
     }
@@ -51,7 +59,7 @@ public final class YieldCurve {
     }
 
     /**
-     * Returns the interpolated continuously/annually compounded zero rate for t >= 0.
+     * Returns the interpolated annual-compounded zero rate for t >= 0 (flat extrapolation at boundaries).
      */
     public BigDecimal zeroRateAt(BigDecimal tYears) {
         if (tYears.compareTo(BigDecimal.ZERO) <= 0) {
@@ -64,7 +72,6 @@ public final class YieldCurve {
             return points.getLast().zeroRate();
         }
 
-        // Binary search for bracketing tenors
         int lo = 0;
         int hi = points.size() - 1;
         while (lo + 1 < hi) {
@@ -82,6 +89,45 @@ public final class YieldCurve {
         BigDecimal weight = tYears.subtract(left.tenorYears(), PrecisionMath.MC).divide(span, PrecisionMath.MC);
         BigDecimal rateDiff = right.zeroRate().subtract(left.zeroRate(), PrecisionMath.MC);
         return left.zeroRate().add(rateDiff.multiply(weight, PrecisionMath.MC), PrecisionMath.MC);
+    }
+
+    /**
+     * Computes discount factor DF(valuationDate -> targetDate) using ACT_365F curve tenors.
+     */
+    public BigDecimal discountFactor(LocalDate targetDate, BigDecimal creditSpreadDecimal) {
+        Objects.requireNonNull(targetDate, "targetDate must not be null");
+        if (targetDate.isBefore(valuationDate)) {
+            throw new IllegalArgumentException(
+                    "targetDate (" + targetDate + ") cannot precede curve valuationDate (" + valuationDate + ")");
+        }
+        BigDecimal tYears = CURVE_DAY_COUNT.yearFraction(valuationDate, targetDate);
+        return discountFactor(tYears, creditSpreadDecimal);
+    }
+
+    /**
+     * Computes forward discount factor DF(settlementDate -> paymentDate) = DF(val -> pay) / DF(val -> settlement),
+     * ensuring consistent curve anchoring even when settlementDate > valuationDate.
+     */
+    public BigDecimal forwardDiscountFactor(
+            LocalDate settlementDate,
+            LocalDate paymentDate,
+            BigDecimal creditSpreadDecimal
+    ) {
+        Objects.requireNonNull(settlementDate, "settlementDate must not be null");
+        Objects.requireNonNull(paymentDate, "paymentDate must not be null");
+        if (settlementDate.isBefore(valuationDate)) {
+            throw new IllegalArgumentException(
+                    "settlementDate (" + settlementDate + ") cannot precede curve valuationDate (" + valuationDate + ")");
+        }
+        if (!paymentDate.isAfter(settlementDate)) {
+            return PrecisionMath.ONE;
+        }
+        BigDecimal dfPay = discountFactor(paymentDate, creditSpreadDecimal);
+        if (settlementDate.equals(valuationDate)) {
+            return dfPay;
+        }
+        BigDecimal dfSettle = discountFactor(settlementDate, creditSpreadDecimal);
+        return dfPay.divide(dfSettle, PrecisionMath.MC);
     }
 
     /**

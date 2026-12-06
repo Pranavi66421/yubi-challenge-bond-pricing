@@ -17,11 +17,14 @@ public final class PrecisionMath {
 
     public static final BigDecimal ZERO = BigDecimal.ZERO;
     public static final BigDecimal ONE = BigDecimal.ONE;
+    public static final BigDecimal TWO = BigDecimal.valueOf(2);
+    public static final BigDecimal HALF = new BigDecimal("0.5");
     public static final BigDecimal HUNDRED = new BigDecimal("100");
     public static final BigDecimal TEN_THOUSAND = new BigDecimal("10000");
 
     private static final BigDecimal LN_2 = new BigDecimal("0.693147180559945309417232121458176568");
     private static final BigDecimal EPSILON = new BigDecimal("1E-28");
+    private static final int MAX_SERIES_TERMS = 150;
 
     private PrecisionMath() {
     }
@@ -55,6 +58,9 @@ public final class PrecisionMath {
         if (base.compareTo(ONE) == 0) {
             return ONE;
         }
+        if (exponent.compareTo(ONE) == 0) {
+            return base;
+        }
         // Fast exact path for small integer exponents
         if (exponent.stripTrailingZeros().scale() <= 0) {
             try {
@@ -66,7 +72,7 @@ public final class PrecisionMath {
                     return ONE.divide(base.pow(-intExp, MC), MC);
                 }
             } catch (ArithmeticException ignored) {
-                // Fall through to exp/ln for huge exponents
+                // Fall through to exp/ln for large exponents
             }
         }
         return exp(exponent.multiply(ln(base), MC));
@@ -79,13 +85,12 @@ public final class PrecisionMath {
         if (x.compareTo(ZERO) == 0) {
             return ONE;
         }
-        // Range reduction: x = k * ln(2) + r, |r| <= ln(2)/2
-        int k = x.divideToIntegralValue(LN_2, MC).intValue();
+        int k = x.divideToIntegralValue(LN_2, MC).intValueExact();
         BigDecimal r = x.subtract(LN_2.multiply(BigDecimal.valueOf(k), MC), MC);
 
         BigDecimal sum = ONE;
         BigDecimal term = ONE;
-        for (int n = 1; n < 120; n++) {
+        for (int n = 1; n < MAX_SERIES_TERMS; n++) {
             term = term.multiply(r, MC).divide(BigDecimal.valueOf(n), MC);
             sum = sum.add(term, MC);
             if (term.abs().compareTo(EPSILON) < 0) {
@@ -96,7 +101,7 @@ public final class PrecisionMath {
         if (k == 0) {
             return sum;
         }
-        BigDecimal twoPowK = BigDecimal.valueOf(2).pow(Math.abs(k), MC);
+        BigDecimal twoPowK = TWO.pow(Math.abs(k), MC);
         return k > 0 ? sum.multiply(twoPowK, MC) : sum.divide(twoPowK, MC);
     }
 
@@ -114,14 +119,12 @@ public final class PrecisionMath {
 
         int k = 0;
         BigDecimal scaled = x;
-        BigDecimal two = BigDecimal.valueOf(2);
-        BigDecimal half = new BigDecimal("0.5");
-        while (scaled.compareTo(two) > 0) {
-            scaled = scaled.divide(two, MC);
+        while (scaled.compareTo(TWO) > 0) {
+            scaled = scaled.divide(TWO, MC);
             k++;
         }
-        while (scaled.compareTo(half) < 0) {
-            scaled = scaled.multiply(two, MC);
+        while (scaled.compareTo(HALF) < 0) {
+            scaled = scaled.multiply(TWO, MC);
             k--;
         }
 
@@ -130,7 +133,7 @@ public final class PrecisionMath {
         BigDecimal term = y;
         BigDecimal sum = y;
 
-        for (int n = 1; n < 150; n++) {
+        for (int n = 1; n < MAX_SERIES_TERMS; n++) {
             term = term.multiply(ySquared, MC);
             BigDecimal addend = term.divide(BigDecimal.valueOf(2L * n + 1L), MC);
             sum = sum.add(addend, MC);
@@ -139,7 +142,7 @@ public final class PrecisionMath {
             }
         }
 
-        BigDecimal result = sum.multiply(two, MC);
+        BigDecimal result = sum.multiply(TWO, MC);
         if (k != 0) {
             result = result.add(LN_2.multiply(BigDecimal.valueOf(k), MC), MC);
         }

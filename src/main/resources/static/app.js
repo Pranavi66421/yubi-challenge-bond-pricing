@@ -55,11 +55,38 @@ function clearError(id) {
     el.classList.add("hidden");
 }
 
+function setLoading(button, isLoading, loadingLabel, defaultLabel) {
+    button.disabled = isLoading;
+    button.textContent = isLoading ? loadingLabel : defaultLabel;
+}
+
+function appendCell(row, text, isNumeric) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (isNumeric) {
+        td.className = "num";
+    }
+    row.appendChild(td);
+}
+
+function clearTableWithMessage(tbody, colSpan, message) {
+    tbody.replaceChildren();
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = colSpan;
+    td.className = "empty-cell";
+    td.textContent = message;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+}
+
 // Single Bond Pricing
 const singleForm = document.getElementById("single-form");
 singleForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearError("single-error");
+    const submitBtn = singleForm.querySelector('button[type="submit"]');
+    setLoading(submitBtn, true, "Calculating...", "Calculate Valuation");
 
     const fd = new FormData(singleForm);
     try {
@@ -94,34 +121,39 @@ singleForm.addEventListener("submit", async (e) => {
         renderSingleResult(data);
     } catch (err) {
         showError("single-error", err.message);
+    } finally {
+        setLoading(submitBtn, false, "Calculating...", "Calculate Valuation");
     }
 });
 
 function renderSingleResult(data) {
     document.getElementById("single-isin-tag").textContent = `${data.isin} @ ${data.settlementDate}`;
     document.querySelectorAll("[data-field]").forEach((cell) => {
-        const key = cell.dataset.field;
-        const val = data[key];
+        const val = data[cell.dataset.field];
         cell.textContent = val !== undefined && val !== null ? Number(val).toFixed(6) : "—";
+    });
+    document.querySelectorAll("[data-text]").forEach((cell) => {
+        const val = data[cell.dataset.text];
+        cell.textContent = val !== undefined && val !== null ? String(val) : "—";
     });
 
     const tbody = document.getElementById("schedule-body");
     if (!data.schedule || data.schedule.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No remaining cash flows.</td></tr>';
+        clearTableWithMessage(tbody, 6, "No remaining cash flows.");
         return;
     }
-    tbody.innerHTML = data.schedule
-        .map((cf) => `
-            <tr>
-                <td>${cf.paymentDate}</td>
-                <td class="num">${Number(cf.yearFraction).toFixed(4)}</td>
-                <td class="num">${Number(cf.couponAmount).toFixed(2)}</td>
-                <td class="num">${Number(cf.principalAmount).toFixed(2)}</td>
-                <td class="num">${Number(cf.totalAmount).toFixed(2)}</td>
-                <td class="num">${Number(cf.remainingNotional).toFixed(2)}</td>
-            </tr>
-        `)
-        .join("");
+
+    tbody.replaceChildren();
+    data.schedule.forEach((cf) => {
+        const tr = document.createElement("tr");
+        appendCell(tr, String(cf.paymentDate), false);
+        appendCell(tr, Number(cf.yearFraction).toFixed(4), true);
+        appendCell(tr, Number(cf.couponAmount).toFixed(2), true);
+        appendCell(tr, Number(cf.principalAmount).toFixed(2), true);
+        appendCell(tr, Number(cf.totalAmount).toFixed(2), true);
+        appendCell(tr, Number(cf.remainingNotional).toFixed(2), true);
+        tbody.appendChild(tr);
+    });
 }
 
 document.getElementById("load-sample-btn").addEventListener("click", () => {
@@ -202,8 +234,10 @@ document.getElementById("batch-sample-btn").addEventListener("click", () => {
     batchJsonArea.value = JSON.stringify(sampleBatchPayload, null, 2);
 });
 
-document.getElementById("run-batch-btn").addEventListener("click", async () => {
+const runBatchBtn = document.getElementById("run-batch-btn");
+runBatchBtn.addEventListener("click", async () => {
     clearError("batch-error");
+    setLoading(runBatchBtn, true, "Running Batch...", "Run Batch");
     try {
         const payload = JSON.parse(batchJsonArea.value);
         const res = await fetch("/api/v1/bonds/batch", {
@@ -220,21 +254,23 @@ document.getElementById("run-batch-btn").addEventListener("click", async () => {
         summary.textContent = `Priced ${m.totalBonds} bonds in ${(m.totalDurationNanos / 1e6).toFixed(2)} ms | Throughput: ${m.throughputBondsPerSec.toFixed(1)} bonds/s | p50: ${m.p50Micros.toFixed(1)} us | p99: ${m.p99Micros.toFixed(1)} us`;
         summary.classList.remove("hidden");
 
-        document.getElementById("batch-body").innerHTML = data.results
-            .map((r) => `
-                <tr>
-                    <td>${r.isin}</td>
-                    <td class="num">${Number(r.dirtyPrice).toFixed(4)}</td>
-                    <td class="num">${Number(r.cleanPrice).toFixed(4)}</td>
-                    <td class="num">${Number(r.accruedInterest).toFixed(4)}</td>
-                    <td class="num">${Number(r.yieldToMaturity).toFixed(6)}</td>
-                    <td class="num">${Number(r.modifiedDuration).toFixed(4)}</td>
-                    <td class="num">${Number(r.dv01).toFixed(4)}</td>
-                </tr>
-            `)
-            .join("");
+        const tbody = document.getElementById("batch-body");
+        tbody.replaceChildren();
+        data.results.forEach((r) => {
+            const tr = document.createElement("tr");
+            appendCell(tr, String(r.isin), false);
+            appendCell(tr, Number(r.dirtyPrice).toFixed(4), true);
+            appendCell(tr, Number(r.cleanPrice).toFixed(4), true);
+            appendCell(tr, Number(r.accruedInterest).toFixed(4), true);
+            appendCell(tr, Number(r.yieldToMaturity).toFixed(6), true);
+            appendCell(tr, Number(r.modifiedDuration).toFixed(4), true);
+            appendCell(tr, Number(r.dv01).toFixed(4), true);
+            tbody.appendChild(tr);
+        });
     } catch (err) {
         showError("batch-error", err.message);
+    } finally {
+        setLoading(runBatchBtn, false, "Running Batch...", "Run Batch");
     }
 });
 
@@ -247,9 +283,13 @@ document.getElementById("elasticity-sample-btn").addEventListener("click", () =>
     elasticityForm.elements["yieldShockBps"].value = "12.50";
     document.getElementById("demand-points-input").value = "960:18000, 990:14000, 1010:11000, 1040:7200";
 });
+
 elasticityForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearError("elasticity-error");
+    const submitBtn = elasticityForm.querySelector('button[type="submit"]');
+    setLoading(submitBtn, true, "Evaluating...", "Evaluate Elasticity");
+
     const fd = new FormData(elasticityForm);
     try {
         const points = document.getElementById("demand-points-input").value
@@ -290,11 +330,21 @@ elasticityForm.addEventListener("submit", async (e) => {
         drawDemandSvg(points, data.baseCleanPrice, data.baseQuantity, data.shockedCleanPrice, data.shockedQuantity);
     } catch (err) {
         showError("elasticity-error", err.message);
+    } finally {
+        setLoading(submitBtn, false, "Evaluating...", "Evaluate Elasticity");
     }
 });
 
+function createSvgEl(tag, attrs) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    return el;
+}
+
 function drawDemandSvg(points, baseP, baseQ, shockP, shockQ) {
     const svg = document.getElementById("demand-svg");
+    svg.replaceChildren();
+
     const sorted = [...points].sort((a, b) => a.cleanPrice - b.cleanPrice);
     const minP = Math.min(...sorted.map((p) => p.cleanPrice));
     const maxP = Math.max(...sorted.map((p) => p.cleanPrice));
@@ -308,12 +358,13 @@ function drawDemandSvg(points, baseP, baseQ, shockP, shockQ) {
     const mapY = (q) => pad + h - ((q - minQ) / Math.max(1e-6, maxQ - minQ)) * h;
 
     const poly = sorted.map((pt) => `${mapX(pt.cleanPrice).toFixed(1)},${mapY(pt.quantity).toFixed(1)}`).join(" ");
-    svg.innerHTML = `
-        <line x1="${pad}" y1="${pad + h}" x2="${pad + w}" y2="${pad + h}" stroke="#c9c5ba" stroke-width="1"/>
-        <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${pad + h}" stroke="#c9c5ba" stroke-width="1"/>
-        <polyline fill="none" stroke="#1d3557" stroke-width="2" points="${poly}"/>
-        <circle cx="${mapX(baseP)}" cy="${mapY(baseQ)}" r="4" fill="#1d3557"/>
-        <circle cx="${mapX(shockP)}" cy="${mapY(shockQ)}" r="4" fill="#8b1e1e"/>
-        <text x="${pad + w / 2}" y="${pad + h + 18}" text-anchor="middle" font-size="10" fill="#66635b">Clean Price</text>
-    `;
+    svg.appendChild(createSvgEl("line", { x1: pad, y1: pad + h, x2: pad + w, y2: pad + h, stroke: "#c9c5ba", "stroke-width": 1 }));
+    svg.appendChild(createSvgEl("line", { x1: pad, y1: pad, x2: pad, y2: pad + h, stroke: "#c9c5ba", "stroke-width": 1 }));
+    svg.appendChild(createSvgEl("polyline", { fill: "none", stroke: "#1d3557", "stroke-width": 2, points: poly }));
+    svg.appendChild(createSvgEl("circle", { cx: mapX(baseP), cy: mapY(baseQ), r: 4, fill: "#1d3557" }));
+    svg.appendChild(createSvgEl("circle", { cx: mapX(shockP), cy: mapY(shockQ), r: 4, fill: "#8b1e1e" }));
+
+    const label = createSvgEl("text", { x: pad + w / 2, y: pad + h + 18, "text-anchor": "middle", "font-size": 10, fill: "#66635b" });
+    label.textContent = "Clean Price";
+    svg.appendChild(label);
 }

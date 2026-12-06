@@ -74,33 +74,54 @@ public class BenchmarkRunner implements CommandLineRunner {
 
         // Warmup JVM JIT
         batchPricingService.priceBatch(portfolio.subList(0, 500), curve, settlement, calendar);
+        for (int i = 0; i < 500; i++) {
+            pricingEngine.price(portfolio.get(i), curve, settlement, calendar);
+        }
 
-        // Timed concurrent benchmark
+        // Sequential baseline
+        long seqStart = System.nanoTime();
+        List<PricingResult> sequentialResults = new ArrayList<>(portfolioSize);
+        for (BondTermSheet bond : portfolio) {
+            sequentialResults.add(pricingEngine.price(bond, curve, settlement, calendar));
+        }
+        long seqNanos = Math.max(1L, System.nanoTime() - seqStart);
+        double seqThroughput = (portfolioSize * 1_000_000_000.0) / seqNanos;
+
+        // Concurrent benchmark + heap delta observation
+        Runtime rt = Runtime.getRuntime();
+        long heapBefore = rt.totalMemory() - rt.freeMemory();
         var outcome = batchPricingService.priceBatch(portfolio, curve, settlement, calendar);
+        long heapAfter = rt.totalMemory() - rt.freeMemory();
         var metrics = outcome.metrics();
+        double speedup = metrics.throughputBondsPerSec() / seqThroughput;
 
-        // Invariant checks across full batch
+        // Invariant & full-field parity audit across all 5,000 bonds
         int parityViolations = 0;
-        for (PricingResult res : outcome.results()) {
-            BigDecimal reconstructed = res.cleanPrice().add(res.accruedInterest());
-            if (reconstructed.compareTo(res.dirtyPrice()) != 0) {
+        int fullFieldMismatches = 0;
+        for (int i = 0; i < portfolioSize; i++) {
+            PricingResult conc = outcome.results().get(i);
+            PricingResult seq = sequentialResults.get(i);
+
+            if (conc.cleanPrice().add(conc.accruedInterest()).compareTo(conc.dirtyPrice()) != 0) {
                 parityViolations++;
             }
-        }
-
-        // Verify deterministic concurrency parity on first 200 bonds
-        int concurrencyMismatches = 0;
-        for (int i = 0; i < 200; i++) {
-            PricingResult seq = pricingEngine.price(portfolio.get(i), curve, settlement, calendar);
-            if (!seq.dirtyPrice().equals(outcome.results().get(i).dirtyPrice())
-                    || !seq.yieldToMaturity().equals(outcome.results().get(i).yieldToMaturity())) {
-                concurrencyMismatches++;
+            boolean exactMatch = conc.dirtyPrice().equals(seq.dirtyPrice())
+                    && conc.cleanPrice().equals(seq.cleanPrice())
+                    && conc.accruedInterest().equals(seq.accruedInterest())
+                    && conc.yieldToMaturity().equals(seq.yieldToMaturity())
+                    && conc.ytmStatus() == seq.ytmStatus()
+                    && conc.macaulayDuration().equals(seq.macaulayDuration())
+                    && conc.modifiedDuration().equals(seq.modifiedDuration())
+                    && conc.dv01().equals(seq.dv01())
+                    && conc.convexity().equals(seq.convexity());
+            if (!exactMatch) {
+                fullFieldMismatches++;
             }
         }
 
-        // Price Elasticity of Demand evaluation
         PricingResult sampleBond = outcome.results().getFirst();
         List<DemandPoint> demandCurve = List.of(
+                new DemandPoint(new BigDecimal("940.00"), new BigDecimal("21000")),
                 new DemandPoint(new BigDecimal("960.00"), new BigDecimal("18000")),
                 new DemandPoint(new BigDecimal("990.00"), new BigDecimal("14000")),
                 new DemandPoint(new BigDecimal("1010.00"), new BigDecimal("11000")),
@@ -116,19 +137,21 @@ public class BenchmarkRunner implements CommandLineRunner {
 
         System.out.println("=== YUBI HIGH-PRECISION BOND PRICING ENGINE — BENCHMARK REPORT ===");
         System.out.printf("Portfolio Size       : %d bonds%n", metrics.totalBonds());
-        System.out.printf("Total Wall Time      : %.2f ms%n", metrics.totalDurationNanos() / 1_000_000.0);
-        System.out.printf("Throughput           : %.1f bonds/sec%n", metrics.throughputBondsPerSec());
+        System.out.printf("Sequential Baseline  : %.2f ms (%.1f bonds/sec)%n", seqNanos / 1_000_000.0, seqThroughput);
+        System.out.printf("Concurrent Batch     : %.2f ms (%.1f bonds/sec, %.2fx speedup)%n",
+                metrics.totalDurationNanos() / 1_000_000.0, metrics.throughputBondsPerSec(), speedup);
         System.out.printf("Latency p50/p95/p99  : %.1f us / %.1f us / %.1f us%n",
                 metrics.p50Micros(), metrics.p95Micros(), metrics.p99Micros());
-        System.out.printf("Clean+Accrued=Dirty  : %d violations%n", parityViolations);
-        System.out.printf("Concurrency Parity   : %d mismatches (200-bond audit)%n", concurrencyMismatches);
-        System.out.printf("Sample Bond (%s): Dirty=%s, Clean=%s, Accrued=%s, YTM=%s, ModDur=%s, DV01=%s%n",
+        System.out.printf("Heap Delta Observed  : %.2f MB%n", (heapAfter - heapBefore) / (1024.0 * 1024.0));
+        System.out.printf("Clean+Accrued=Dirty  : %d violations (all %d bonds)%n", parityViolations, portfolioSize);
+        System.out.printf("Full-Field Parity    : %d mismatches (all %d bonds)%n", fullFieldMismatches, portfolioSize);
+        System.out.printf("Sample Bond (%s): Dirty=%s, Clean=%s, Accrued=%s, YTM=%s (%s), ModDur=%s, DV01=%s%n",
                 sampleBond.isin(), sampleBond.dirtyPrice(), sampleBond.cleanPrice(),
-                sampleBond.accruedInterest(), sampleBond.yieldToMaturity(),
+                sampleBond.accruedInterest(), sampleBond.yieldToMaturity(), sampleBond.ytmStatus(),
                 sampleBond.modifiedDuration(), sampleBond.dv01());
-        System.out.printf("Demand Elasticity    : Arc=%s, Point=%s, Regime=%s, RevDelta=%s%n",
+        System.out.printf("Demand Elasticity    : Arc=%s, Point=%s, SemiElas/bp=%s, Regime=%s, Extrapolated=%s%n",
                 elasticity.arcPriceElasticity(), elasticity.pointPriceElasticity(),
-                elasticity.elasticityRegime(), elasticity.revenueDelta());
+                elasticity.yieldSemiElasticityPerBp(), elasticity.elasticityRegime(), elasticity.extrapolated());
         System.out.println("===================================================================");
     }
 

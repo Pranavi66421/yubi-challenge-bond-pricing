@@ -102,7 +102,8 @@ public final class PricingDtos {
             @NotEmpty @Valid List<DemandPoint> demandCurve,
             @NotNull @DecimalMin("0.0001") BigDecimal baseCleanPrice,
             @NotNull BigDecimal priceShock,
-            @NotNull BigDecimal yieldShockBps
+            @NotNull BigDecimal yieldShockBps,
+            com.yubi.pricing.engine.pricing.DemandElasticityEngine.ExtrapolationPolicy extrapolationPolicy
     ) {
     }
 }

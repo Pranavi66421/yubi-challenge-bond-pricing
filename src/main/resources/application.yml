@@ -8,8 +8,17 @@ server:
   port: 8080
   shutdown: graceful
 
+yubi:
+  pricing:
+    batch:
+      max-size: 10000
+      max-concurrency: 32
+    solver:
+      max-newton-iterations: 60
+      max-bisection-iterations: 140
+
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health

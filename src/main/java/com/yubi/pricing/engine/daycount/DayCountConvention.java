@@ -10,6 +10,7 @@ import java.util.Objects;
 
 /**
  * Standard fixed-income day-count fraction conventions.
+ * ACT_ACT_ICMA strictly requires a valid reference coupon period and frequency.
  */
 public enum DayCountConvention {
 
@@ -25,6 +26,10 @@ public enum DayCountConvention {
     private static final BigDecimal DAYS_366 = BigDecimal.valueOf(366);
 
     public BigDecimal yearFraction(LocalDate start, LocalDate end) {
+        if (this == ACT_ACT_ICMA) {
+            throw new IllegalArgumentException(
+                    "ACT_ACT_ICMA requires explicit reference period (refPeriodStart, refPeriodEnd, frequencyPerYear)");
+        }
         return yearFraction(start, end, start, end, 1);
     }
 
@@ -83,9 +88,14 @@ public enum DayCountConvention {
             LocalDate refEnd,
             int frequencyPerYear
     ) {
-        if (refStart == null || refEnd == null || !refEnd.isAfter(refStart) || frequencyPerYear <= 0) {
-            return BigDecimal.valueOf(ChronoUnit.DAYS.between(start, end))
-                    .divide(DAYS_365, PrecisionMath.MC);
+        if (refStart == null || refEnd == null) {
+            throw new IllegalArgumentException("ACT_ACT_ICMA requires non-null refPeriodStart and refPeriodEnd");
+        }
+        if (!refEnd.isAfter(refStart)) {
+            throw new IllegalArgumentException("ACT_ACT_ICMA requires refPeriodEnd strictly after refPeriodStart");
+        }
+        if (frequencyPerYear <= 0) {
+            throw new IllegalArgumentException("ACT_ACT_ICMA requires positive frequencyPerYear, got: " + frequencyPerYear);
         }
         long actualDays = ChronoUnit.DAYS.between(start, end);
         long refDays = ChronoUnit.DAYS.between(refStart, refEnd);
