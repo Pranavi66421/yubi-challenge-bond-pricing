@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yubi Bond Pricing Workbench</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="container topbar-inner">
+        <div>
+            <h1>Bond Pricing Workbench</h1>
+            <p class="subtitle">Deterministic DECIMAL128 Fixed-Income Valuation &amp; Risk Engine</p>
+        </div>
+        <div class="status-pill" id="health-status">Checking engine...</div>
+    </div>
+</header>
+
+<nav class="tabs-bar">
+    <div class="container tabs-inner">
+        <button class="tab-btn active" data-tab="single">Single Bond</button>
+        <button class="tab-btn" data-tab="batch">Batch Portfolio</button>
+        <button class="tab-btn" data-tab="elasticity">Demand Elasticity</button>
+    </div>
+</nav>
+
+<main class="container main-content">
+    <!-- TAB 1: SINGLE BOND -->
+    <section id="tab-single" class="tab-panel active">
+        <div class="split-layout">
+            <form id="single-form" class="panel">
+                <div class="panel-head">
+                    <h2>Term Sheet &amp; Market Data</h2>
+                    <button type="button" class="link-btn" id="load-sample-btn">Reset Sample</button>
+                </div>
+
+                <div class="form-grid">
+                    <label>
+                        ISIN
+                        <input type="text" name="isin" value="INE001YUBI01" required>
+                    </label>
+                    <label>
+                        Face Value
+                        <input type="number" step="0.01" name="faceValue" value="1000.00" required>
+                    </label>
+                    <label>
+                        Annual Coupon (decimal, e.g. 0.08)
+                        <input type="number" step="0.0001" name="annualCouponRate" value="0.0800" required>
+                    </label>
+                    <label>
+                        Credit Spread (bps)
+                        <input type="number" step="0.1" name="creditSpreadBps" value="100.0">
+                    </label>
+                    <label>
+                        Coupon Type
+                        <select name="couponType">
+                            <option value="FIXED" selected>FIXED</option>
+                            <option value="ZERO_COUPON">ZERO_COUPON</option>
+                            <option value="STEP_UP">STEP_UP</option>
+                            <option value="FLOATING">FLOATING</option>
+                            <option value="AMORTIZING">AMORTIZING</option>
+                        </select>
+                    </label>
+                    <label>
+                        Frequency
+                        <select name="frequency">
+                            <option value="SEMI_ANNUAL" selected>SEMI_ANNUAL</option>
+                            <option value="ANNUAL">ANNUAL</option>
+                            <option value="QUARTERLY">QUARTERLY</option>
+                            <option value="MONTHLY">MONTHLY</option>
+                            <option value="ZERO">ZERO</option>
+                        </select>
+                    </label>
+                    <label>
+                        Day-Count Convention
+                        <select name="dayCount">
+                            <option value="ACT_ACT_ISDA" selected>ACT_ACT_ISDA</option>
+                            <option value="ACT_ACT_ICMA">ACT_ACT_ICMA</option>
+                            <option value="ACT_365F">ACT_365F</option>
+                            <option value="ACT_360">ACT_360</option>
+                            <option value="THIRTY_360_US">THIRTY_360_US</option>
+                            <option value="THIRTY_E_360">THIRTY_E_360</option>
+                        </select>
+                    </label>
+                    <label>
+                        Business Day Rule
+                        <select name="businessDayConvention">
+                            <option value="MODIFIED_FOLLOWING" selected>MODIFIED_FOLLOWING</option>
+                            <option value="FOLLOWING">FOLLOWING</option>
+                            <option value="PRECEDING">PRECEDING</option>
+                            <option value="UNADJUSTED">UNADJUSTED</option>
+                        </select>
+                    </label>
+                    <label>
+                        Issue Date
+                        <input type="date" name="issueDate" value="2024-01-15" required>
+                    </label>
+                    <label>
+                        Maturity Date
+                        <input type="date" name="maturityDate" value="2029-01-15" required>
+                    </label>
+                    <label>
+                        Settlement Date
+                        <input type="date" name="settlementDate" value="2026-06-15" required>
+                    </label>
+                    <label>
+                        First Coupon Date (optional)
+                        <input type="date" name="firstCouponDate" value="">
+                    </label>
+                </div>
+
+                <div class="curve-block">
+                    <div class="panel-head">
+                        <h3>Zero Yield Curve (Tenor Years : Rate)</h3>
+                    </div>
+                    <textarea id="curve-input" rows="3" spellcheck="false">0.5:0.0620, 1.0:0.0650, 3.0:0.0690, 5.0:0.0720, 10.0:0.0755</textarea>
+                </div>
+
+                <div class="actions">
+                    <button type="submit" class="primary-btn">Calculate Valuation</button>
+                </div>
+                <div id="single-error" class="error-box hidden"></div>
+            </form>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <h2>Valuation &amp; Risk Output</h2>
+                    <span class="mono-muted" id="single-isin-tag">—</span>
+                </div>
+
+                <table class="kv-table" id="single-metrics">
+                    <tbody>
+                    <tr><th>Dirty Price</th><td class="num" data-field="dirtyPrice">—</td></tr>
+                    <tr><th>Clean Price</th><td class="num" data-field="cleanPrice">—</td></tr>
+                    <tr><th>Accrued Interest</th><td class="num" data-field="accruedInterest">—</td></tr>
+                    <tr><th>Yield to Maturity (YTM)</th><td class="num" data-field="yieldToMaturity">—</td></tr>
+                    <tr><th>Macaulay Duration</th><td class="num" data-field="macaulayDuration">—</td></tr>
+                    <tr><th>Modified Duration</th><td class="num" data-field="modifiedDuration">—</td></tr>
+                    <tr><th>DV01 (per 1 bp)</th><td class="num" data-field="dv01">—</td></tr>
+                    <tr><th>Convexity</th><td class="num" data-field="convexity">—</td></tr>
+                    <tr><th>Remaining Cash Flows</th><td class="num" data-field="totalCashFlowsRemaining">—</td></tr>
+                    </tbody>
+                </table>
+
+                <h3 class="section-label">Remaining Cash-Flow Schedule</h3>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                        <tr>
+                            <th>Pay Date</th>
+                            <th class="num">Year Frac</th>
+                            <th class="num">Coupon</th>
+                            <th class="num">Principal</th>
+                            <th class="num">Total</th>
+                            <th class="num">Remaining</th>
+                        </tr>
+                        </thead>
+                        <tbody id="schedule-body">
+                        <tr><td colspan="6" class="empty-cell">Run valuation to inspect schedule.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 2: BATCH PORTFOLIO -->
+    <section id="tab-batch" class="tab-panel">
+        <div class="panel">
+            <div class="panel-head">
+                <h2>Concurrent Batch Pricing</h2>
+                <button type="button" class="link-btn" id="batch-sample-btn">Load 3-Bond Sample</button>
+            </div>
+            <p class="helper-text">Runs <code>POST /api/v1/bonds/batch</code> using Java 21 Virtual Threads and reports exact throughput and latency percentiles.</p>
+            <textarea id="batch-json" rows="10" spellcheck="false"></textarea>
+            <div class="actions">
+                <button type="button" class="primary-btn" id="run-batch-btn">Run Batch</button>
+            </div>
+            <div id="batch-error" class="error-box hidden"></div>
+
+            <div id="batch-summary" class="summary-strip hidden"></div>
+
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                    <tr>
+                        <th>ISIN</th>
+                        <th class="num">Dirty Price</th>
+                        <th class="num">Clean Price</th>
+                        <th class="num">Accrued</th>
+                        <th class="num">YTM</th>
+                        <th class="num">Mod. Duration</th>
+                        <th class="num">DV01</th>
+                    </tr>
+                    </thead>
+                    <tbody id="batch-body">
+                    <tr><td colspan="7" class="empty-cell">No batch executed yet.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 3: DEMAND ELASTICITY -->
+    <section id="tab-elasticity" class="tab-panel">
+        <div class="split-layout">
+            <form id="elasticity-form" class="panel">
+                <div class="panel-head">
+                    <h2>Order-Book Demand Curve</h2>
+                </div>
+                <div class="form-grid">
+                    <label>
+                        ISIN
+                        <input type="text" name="isin" value="INE001YUBI01" required>
+                    </label>
+                    <label>
+                        Base Clean Price
+                        <input type="number" step="0.01" name="baseCleanPrice" value="995.00" required>
+                    </label>
+                    <label>
+                        Price Shock
+                        <input type="number" step="0.01" name="priceShock" value="-5.00" required>
+                    </label>
+                    <label>
+                        Yield Shock (bps)
+                        <input type="number" step="0.01" name="yieldShockBps" value="12.50" required>
+                    </label>
+                </div>
+                <div class="curve-block">
+                    <div class="panel-head">
+                        <h3>Demand Points (Clean Price : Quantity)</h3>
+                    </div>
+                    <textarea id="demand-points-input" rows="4" spellcheck="false">960:18000, 990:14000, 1010:11000, 1040:7200</textarea>
+                </div>
+                <div class="actions">
+                    <button type="submit" class="primary-btn">Evaluate Elasticity</button>
+                </div>
+                <div id="elasticity-error" class="error-box hidden"></div>
+            </form>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <h2>Elasticity Analysis</h2>
+                    <span class="mono-muted" id="elasticity-regime">—</span>
+                </div>
+                <table class="kv-table" id="elasticity-metrics">
+                    <tbody>
+                    <tr><th>Base Clean Price</th><td class="num" data-efield="baseCleanPrice">—</td></tr>
+                    <tr><th>Shocked Clean Price</th><td class="num" data-efield="shockedCleanPrice">—</td></tr>
+                    <tr><th>Base Quantity</th><td class="num" data-efield="baseQuantity">—</td></tr>
+                    <tr><th>Shocked Quantity</th><td class="num" data-efield="shockedQuantity">—</td></tr>
+                    <tr><th>Arc Price Elasticity</th><td class="num" data-efield="arcPriceElasticity">—</td></tr>
+                    <tr><th>Point Price Elasticity</th><td class="num" data-efield="pointPriceElasticity">—</td></tr>
+                    <tr><th>Yield-Spread Elasticity</th><td class="num" data-efield="yieldSpreadElasticity">—</td></tr>
+                    <tr><th>Revenue Delta</th><td class="num" data-efield="revenueDelta">—</td></tr>
+                    </tbody>
+                </table>
+                <div class="chart-wrap">
+                    <svg id="demand-svg" viewBox="0 0 420 180" aria-label="Demand curve"></svg>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>
