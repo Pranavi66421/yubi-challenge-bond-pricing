@@ -1,8 +1,8 @@
 **Submission Header:** Problem 1 – High-Precision Bond Pricing Engine  
-**Candidate Name:** [Full Name]  
-**Institution & Roll Identifier:** [College Name | Roll Number]  
-**GitHub Repository Link:** [Public GitHub URL]  
-**Target Commit Hash:** [Exact 7-to-40 character SHA]  
+**Candidate Name:** Gaddam Pranavi  
+**Institution & Roll Identifier:** Vellore Institute of Technology, AP | 23BCE20060  
+**GitHub Repository Link:** https://github.com/Pranavi66421/yubi-challenge-bond-pricing  
+**Target Commit Hash:** 7adcfd2  
 
 ---
 
